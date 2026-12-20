@@ -21,13 +21,13 @@ import re
 import sys
 import zipfile
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 COMMENT_MARKER = "<!-- ci-doctor -->"
-HttpFn = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes, dict[str, str]]]
+HttpFn = Callable[[str, str, dict[str, str], Optional[bytes]], tuple[int, bytes, dict[str, str]]]
 
 
 class ActionError(Exception):

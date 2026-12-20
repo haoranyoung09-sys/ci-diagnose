@@ -1206,17 +1206,36 @@ class ScoringAndRobustnessTest(unittest.TestCase):
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            import sre_constants  # noqa: F401
-            import sre_parse  # noqa: F401
+            try:
+                import sre_constants  # noqa: F401
+                import sre_parse  # noqa: F401
+            except ImportError:
+                pass
 
         self.assertEqual(diagnose._required_needles(r"error: cannot find symbol"), ("error: cannot find symbol",))
-        with mock.patch.object(re_mod, "_parser", None):
+        with mock.patch.object(re_mod, "_parser", None, create=True):
             self.assertEqual(
                 diagnose._required_needles(r"error: cannot find symbol"),
                 ("error: cannot find symbol",),
             )
         with mock.patch.object(diagnose._rules_mod, "_regex_internals", return_value=None):
             self.assertIsNone(diagnose._required_needles(r"error: cannot find symbol"))
+
+    def test_scripts_have_no_python310_runtime_union_aliases(self) -> None:
+        import ast
+
+        for path in sorted((ROOT / "scripts").rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    for sub in ast.walk(node.value):
+                        if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                            snippet = ast.unparse(node)
+                            self.assertNotIn(
+                                "None",
+                                snippet,
+                                f"Python 3.9 incompatible runtime type union in {path}:{node.lineno}: {snippet}",
+                            )
 
 
 if __name__ == "__main__":
