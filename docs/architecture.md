@@ -9,7 +9,7 @@ CI Doctor diagnoses a failed GitHub Actions log. It does not run builds, store a
 | Surface | What it is | What it is not |
 | --- | --- | --- |
 | Action | `action.yml`. A workflow step. Writes the job summary and outputs. `uses: …@v1` is the stable contract. | A CI product. Inputs and outputs do not change inside `@v1`. |
-| CLI | `scripts/diagnose.py`, and the `diagnose` wrapper from `scripts/install.sh`. Offline. | A daemon. It scores one log and exits. |
+| CLI | `scripts/diagnose.py` (backed by `scripts/ci_diagnose/`), and the `diagnose` wrapper from `scripts/install.sh`. Offline. | A daemon. It scores one log and exits. |
 | Skill | `skills/ci-doctor/`. Tells an agent to run the CLI, then follow one playbook. | A second classifier. If the CLI and the skill disagree, the report says so. |
 
 The Action display name is `ci-fail-classify`. The public GitHub path is [`haoranyoung09-sys/ci-diagnose`](https://github.com/haoranyoung09-sys/ci-diagnose). Install and the Action snippet are the two ways in. This release is 0.21.0. The curl install is pinned to v0.21.0. `@v1` includes it once that tag points at this commit, and only when inputs and outputs stay the same. The skill directory stays `ci-doctor`.
@@ -23,7 +23,7 @@ you            ->  diagnose.py or diagnose
 fixtures/gha   ->  make eval        ->  the same diagnose.py
 ```
 
-`scripts/action_entry.py` is the Action adapter. It accepts a saved log, a fixture id, or a completed run id. It does not call an LLM. `scripts/diagnose.py` is the only scorer. The skill does not reimplement the rules.
+`scripts/action_entry.py` is the Action adapter. It accepts a saved log, a fixture id, or a completed run id. It does not call an LLM. `scripts/diagnose.py` (facade over the modular `scripts/ci_diagnose/` package: `rules`, `redaction`, `windowing`, `locations`, `classifier`, `corpus`, `report`, `gh_fetch`, `cli`) is the only scorer. The skill does not reimplement the rules.
 
 A new CI host, if one is ever added, would be another adapter that still calls `diagnose.py`. Do not fold host-specific HTTP into the scorer.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import email.message
 import importlib.util
 import io
 import json
@@ -9,8 +10,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
+import urllib.response
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -30,17 +34,17 @@ class BoomHttp:
 class FakeHttp:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict, bytes | None]] = []
-        self.next: list[tuple[int, bytes]] = []
+        self.next: list[tuple[int, bytes, dict[str, str]]] = []
 
-    def push(self, status: int, body: bytes) -> None:
-        self.next.append((status, body))
+    def push(self, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
+        self.next.append((status, body, dict(headers or {})))
 
     def __call__(self, method, url, headers, body=None):
         self.calls.append((method, url, dict(headers), body))
         if not self.next:
             raise AssertionError(f"unexpected {method} {url}")
-        status, payload = self.next.pop(0)
-        return status, payload, {}
+        status, payload, resp_headers = self.next.pop(0)
+        return status, payload, resp_headers
 
 
 def _env(tmp: Path, **extra: str) -> dict[str, str]:
@@ -222,6 +226,120 @@ class ActionEntryTest(unittest.TestCase):
         self.assertNotIn("Authorization", dropped)
         self.assertEqual(dropped["Accept"], "application/json")
 
+    def test_urllib_request_drops_authorization_on_real_cross_host_redirect(self) -> None:
+        seen: list[tuple[str, dict[str, str]]] = []
+
+        class StubHTTPHandler(urllib.request.BaseHandler):
+            def https_open(self, req: urllib.request.Request):
+                headers_lower = {k.lower(): v for k, v in req.header_items()}
+                seen.append((req.full_url, headers_lower))
+                msg = email.message.Message()
+                if "api.github.com" in req.full_url:
+                    msg["Location"] = "https://results.blob.core.windows.net/logs.zip?sig=1"
+                    resp = urllib.response.addinfourl(
+                        io.BytesIO(b""), msg, req.full_url, code=302
+                    )
+                    resp.msg = "Found"
+                    return resp
+                resp = urllib.response.addinfourl(
+                    io.BytesIO(b"blob-log-body"), msg, req.full_url, code=200
+                )
+                resp.msg = "OK"
+                return resp
+
+        real_build_opener = urllib.request.build_opener
+
+        def opener_with_stub(*handlers: object):
+            opener = real_build_opener(*handlers)
+            opener.handlers = [
+                h for h in opener.handlers if not isinstance(h, urllib.request.HTTPSHandler)
+            ]
+            opener.handle_open["https"] = []
+            opener.add_handler(StubHTTPHandler())
+            return opener
+
+        # Exercise the real urllib OpenerDirector redirect pipeline without sockets.
+        with mock.patch.object(action_entry, "build_opener", side_effect=opener_with_stub):
+            status, body, _headers = action_entry.urllib_request(
+                "GET",
+                "https://api.github.com/repos/o/r/actions/runs/1/logs",
+                {"Authorization": "Bearer secret-gh-token", "Accept": "application/json"},
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"blob-log-body")
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0][1].get("authorization"), "Bearer secret-gh-token")
+        self.assertNotIn("authorization", seen[1][1])
+
+    def test_zip_deduplicates_combined_job_logs_and_bounds_decompression(self) -> None:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "0_test.txt",
+                "AssertionError: expected 1\n##[error]Process completed with exit code 1.\n",
+            )
+            archive.writestr(
+                "test/1_Run tests.txt",
+                "AssertionError: expected 1\n##[error]Process completed with exit code 1.\n",
+            )
+        combined = action_entry.text_from_log_download(buf.getvalue(), 2_000_000)
+        self.assertEqual(combined.count("AssertionError: expected 1"), 1)
+
+        bomb = io.BytesIO()
+        with zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("huge.txt", ("A" * 100 + "\n") * 200_000)
+        bounded = action_entry.text_from_log_download(bomb.getvalue(), 100_000)
+        self.assertLessEqual(len(bounded.encode("utf-8")), 300_000)
+
+    def test_upsert_comment_paginates_and_ignores_non_bot_marker(self) -> None:
+        http_client = FakeHttp()
+        page1 = [{"id": i, "body": f"comment {i}", "user": {"login": "alice", "type": "User"}} for i in range(1, 101)]
+        page1[0]["body"] = "quoting " + action_entry.COMMENT_MARKER
+        page2 = [
+            {
+                "id": 999,
+                "body": action_entry.COMMENT_MARKER + "\nold bot comment",
+                "user": {"login": "github-actions[bot]", "type": "Bot"},
+            }
+        ]
+        http_client.push(
+            200,
+            json.dumps(page1).encode(),
+            {"Link": '<https://api.github.com/repos/example-org/example-app/issues/42/comments?per_page=100&page=2>; rel="next"'},
+        )
+        http_client.push(200, json.dumps(page2).encode(), {})
+        http_client.push(200, b'{"id": 999}', {})
+        action = action_entry.upsert_comment(
+            http_client,
+            "https://api.github.com",
+            "example-org/example-app",
+            "42",
+            "tok",
+            action_entry.COMMENT_MARKER + "\nnew body",
+        )
+        self.assertEqual(action, "updated")
+        self.assertEqual(http_client.calls[-1][0], "PATCH")
+        self.assertTrue(http_client.calls[-1][1].endswith("/issues/comments/999"))
+
+    def test_workflow_run_without_pr_skips_comment_gracefully(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            event_file = root / "event.json"
+            event_file.write_text(
+                json.dumps({"workflow_run": {"id": 123, "pull_requests": []}}),
+                encoding="utf-8",
+            )
+            env = _env(
+                root,
+                INPUT_FIXTURE="npm-ci-lockfile-drift",
+                INPUT_COMMENT="true",
+                GITHUB_EVENT_NAME="workflow_run",
+                GITHUB_EVENT_PATH=str(event_file),
+            )
+            code = action_entry.run(env, BoomHttp())
+        self.assertEqual(code, 0)
+
     def test_committed_demo_matches_the_generator(self) -> None:
         spec = importlib.util.spec_from_file_location(
             "render_demo", ROOT / "scripts" / "render_demo.py"
@@ -258,12 +376,26 @@ class ActionEntryTest(unittest.TestCase):
         self.assertEqual(saved, source_text)
         self.assertIn("source src/App.java:10", saved)
         self.assertIn("not a log position", saved)
-        demo = subprocess.run(
-            ["sh", str(ROOT / "scripts" / "demo_offline.sh")],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        if sys.platform == "win32":
+            demo = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "diagnose.py"),
+                    "--fixture",
+                    "javac-cannot-find-symbol-test",
+                ],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        else:
+            demo = subprocess.run(
+                ["sh", str(ROOT / "scripts" / "demo_offline.sh")],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
         self.assertEqual(demo.returncode, 0, demo.stderr)
         self.assertEqual(demo.stdout, saved)
 

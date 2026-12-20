@@ -192,6 +192,40 @@ class RedactionTest(unittest.TestCase):
             diagnose.redact("x-api-key: example-header-secret"),
         )
 
+    def test_classify_redacts_all_secret_shapes_not_just_gate_subset(self) -> None:
+        secret_cases = [
+            ("sk-proj", "sk-proj-abcdef1234567890", "AssertionError: key sk-proj-abcdef1234567890"),
+            ("sk-ant", "sk-ant-api03-abcdef1234567890", "AssertionError: key sk-ant-api03-abcdef1234567890"),
+            ("gho_", "gho_1234567890abcdef", "AssertionError: token gho_1234567890abcdef"),
+            ("ghs_", "ghs_1234567890abcdef", "AssertionError: token ghs_1234567890abcdef"),
+            ("glpat-", "glpat-1234567890abcdef", "AssertionError: token glpat-1234567890abcdef"),
+            ("ASIA", "ASIA0123456789ABCDEF", "AssertionError: key ASIA0123456789ABCDEF"),
+            ("AIza", "AIzaSyA1234567890123456789012345", "AssertionError: key AIzaSyA1234567890123456789012345"),
+            ("pypi-", "pypi-1234567890abcdef123456", "AssertionError: token pypi-1234567890abcdef123456"),
+            ("dckr_pat_", "dckr_pat_1234567890abcdef1234", "AssertionError: token dckr_pat_1234567890abcdef1234"),
+            ("hf_", "hf_1234567890abcdef1234567890", "AssertionError: token hf_1234567890abcdef1234567890"),
+            ("colon_api_key", "supersecretvalue123", "AssertionError: x-api-key: supersecretvalue123"),
+            ("colon_password", "supersecretpass99", "AssertionError: password: supersecretpass99"),
+            ("basic_auth", "dXNlcjpwYXNzMTIz", "AssertionError: Authorization: Basic dXNlcjpwYXNzMTIz"),
+            ("upper_bearer", "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456", "AssertionError: AUTHORIZATION: BEARER ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"),
+            ("json_secret", "supersecret999", 'AssertionError: {"api_key": "supersecret999", "password": "hunter2"}'),
+            ("unknown_last_line", "unknownsecret777", "unclassified failure with api_key: unknownsecret777"),
+        ]
+        for label, secret, line in secret_cases:
+            result = diagnose.classify(line + "\n")
+            blob = json.dumps(result.evidence)
+            self.assertNotIn(secret, blob, f"secret leaked in classify(): {label}")
+            self.assertIn("[REDACTED", blob, f"missing redaction marker: {label}")
+
+        pem = (
+            "-----BEGIN RSA PRIVATE KEY-----\n"
+            "MIIEpAIBAAKCAQEA7fakebodyline1234567890\n"
+            "-----END RSA PRIVATE KEY-----\n"
+        )
+        redacted_pem = diagnose.redact(pem)
+        self.assertNotIn("MIIEpAIBAAKCAQEA7fakebodyline1234567890", redacted_pem)
+        self.assertEqual(diagnose.redact(redacted_pem), redacted_pem)
+
     def test_loader_rejects_a_secret_without_echoing_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -502,6 +536,11 @@ class CorpusFixturesTest(unittest.TestCase):
             "node-engine-mismatch-env": ("env", [], None),
             "econnreset-and-assertion-unknown": ("unknown", ["flake", "test"], 0.42),
         }
+        weak_or_competing = {
+            "bare-http-403",
+            "actions-cache-restore-corrupt",
+            "checkout-tls-hook-cascade-flake",
+        }
         for fixture_id, (category, alternates, confidence) in expected.items():
             fixture = diagnose.load_fixture(ROOT / "fixtures" / "gha" / fixture_id)
             report = diagnose.diagnose_fixture(fixture)
@@ -510,8 +549,12 @@ class CorpusFixturesTest(unittest.TestCase):
             self.assertTrue(report["label_match"], fixture_id)
             if confidence is not None:
                 self.assertEqual(report["confidence"], confidence, fixture_id)
-            else:
+            elif category == "unknown":
+                self.assertLess(float(report["confidence"]), 0.6, fixture_id)
+            elif fixture_id in weak_or_competing:
                 self.assertLess(float(report["confidence"]), 0.8, fixture_id)
+            else:
+                self.assertGreaterEqual(float(report["confidence"]), 0.8, fixture_id)
         phpunit = diagnose.diagnose_fixture(
             diagnose.load_fixture(ROOT / "fixtures" / "gha" / "phpunit-assert-failed")
         )
@@ -1072,6 +1115,108 @@ class SourceLocationTest(unittest.TestCase):
         locations = self._locations(text)
         self.assertGreaterEqual(len(locations), 2)
         self.assertIn("2 source locations", str(diagnose.build_report(text)["next_steps"][0]))
+
+    def test_all_fixture_source_locations_are_clean_paths(self) -> None:
+        for fixture in diagnose.load_fixtures(ROOT / "fixtures" / "gha"):
+            report = diagnose.diagnose_fixture(fixture)
+            locations = report["locations"]
+            assert isinstance(locations, list)
+            for loc in locations:
+                assert isinstance(loc, dict)
+                path = str(loc["path"])
+                self.assertNotIn(" ", path, f"space in path for {fixture['id']}: {path!r}")
+                self.assertNotIn("(", path, f"paren in path for {fixture['id']}: {path!r}")
+                self.assertFalse(path.startswith(":"), f"leading colon for {fixture['id']}: {path!r}")
+        npm = diagnose.diagnose_fixture(
+            diagnose.load_fixture(ROOT / "fixtures" / "gha" / "npm-test-assertion")
+        )
+        locs = npm["locations"]
+        assert isinstance(locs, list) and locs
+        self.assertEqual(locs[0]["path"], "src/api/health.test.ts")
+        self.assertEqual(locs[0]["line"], 18)
+        self.assertEqual(locs[0]["column"], 28)
+
+        ansi_unix = (
+            "build\tCompile\t2026-10-26T01:14:22.1038427Z "
+            "\x1b[31msrc/App.java:10: error: cannot find symbol\x1b[0m\n"
+        )
+        unix_locs = self._locations(ansi_unix)
+        self.assertTrue(unix_locs)
+        self.assertEqual(unix_locs[0]["path"], "src/App.java")
+        self.assertEqual(unix_locs[0]["line"], 10)
+
+    def test_carriage_return_progress_bars_do_not_corrupt_tail_log_line(self) -> None:
+        cr_log = (
+            ("progress 1%\rprogress 2%\r" * 10_000)
+            + "\n"
+            + ("noise line padding text\n" * 100_000)
+            + "src/App.java:10: error: cannot find symbol\n"
+        )
+        report = diagnose.build_report(cr_log)
+        self.assertTrue(report["truncated"])
+        locations = report["locations"]
+        assert isinstance(locations, list) and locations
+        true_line = cr_log[: cr_log.index("src/App.java")].count("\n") + 1
+        self.assertEqual(locations[0]["log_line"], true_line)
+
+
+class ScoringAndRobustnessTest(unittest.TestCase):
+    def test_exit_code_1_does_not_degrade_clean_high_confidence(self) -> None:
+        with_exit = diagnose.classify(
+            "src/App.java:10: error: cannot find symbol\n"
+            "##[error]Process completed with exit code 1.\n"
+        )
+        self.assertEqual(with_exit.category, "test")
+        self.assertEqual(with_exit.confidence_level, "high")
+        self.assertGreaterEqual(with_exit.confidence, 0.8)
+
+    def test_continue_on_error_prose_does_not_swallow_rest_of_log(self) -> None:
+        text = (
+            "Note: step uses continue-on-error in matrix\n"
+            "AssertionError: expected 1 got 2\n"
+        )
+        result = diagnose.classify(text)
+        self.assertEqual(result.category, "test")
+
+    def test_adversarial_noisy_logs_do_not_false_positive_broad_rules(self) -> None:
+        cases = [
+            ("npm.pkg.github.com + pytest", "Installing from https://npm.pkg.github.com/org\nFAILED tests/test_app.py::test_x\n", "test"),
+            ("mypy_cache restore + pytest", "Restored cache .mypy_cache successfully\nFAILED tests/test_app.py::test_x\n", "test"),
+            ("sparse-checkout ok + go fail", "git sparse-checkout set src/\n--- FAIL: TestX (0.01s)\n", "test"),
+            ("upload-artifact warn + pytest", "FAILED tests/test_app.py::test_x\nWarning: No files were found with the provided path: coverage/\n", "test"),
+            ("flake.nix + bare exit", "Building flake.nix\n##[error]Process completed with exit code 1.\n", "unknown"),
+            ("sentry_auth_token set + fail", "SENTRY_AUTH_TOKEN is configured\nFAIL src/app.test.ts\n", "test"),
+            ("sonar.token set + fail", "Using sonar.token from secrets\nFAIL src/app.test.ts\n", "test"),
+            ("vm.max_map_count sysctl + fail", "sysctl -w vm.max_map_count=262144\nFAIL src/app.test.ts\n", "test"),
+            ("xattr delete quarantine + fail", "xattr -d com.apple.quarantine ./tool\nFAIL src/app.test.ts\n", "test"),
+        ]
+        for label, text, expected in cases:
+            result = diagnose.classify(text)
+            self.assertEqual(result.category, expected, f"{label}: got {result.category} scores={result.scores}")
+
+    def test_display_path_uses_posix_separators_and_version_matches_release(self) -> None:
+        sample = ROOT / "fixtures" / "gha" / "npm-ci-lockfile-drift" / "log.txt"
+        self.assertEqual(diagnose.display_path(sample), "fixtures/gha/npm-ci-lockfile-drift/log.txt")
+        self.assertEqual(diagnose.VERSION, "0.21.0")
+
+    def test_required_needles_handles_missing_re_private_parser(self) -> None:
+        from unittest import mock
+        import re as re_mod
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            import sre_constants  # noqa: F401
+            import sre_parse  # noqa: F401
+
+        self.assertEqual(diagnose._required_needles(r"error: cannot find symbol"), ("error: cannot find symbol",))
+        with mock.patch.object(re_mod, "_parser", None):
+            self.assertEqual(
+                diagnose._required_needles(r"error: cannot find symbol"),
+                ("error: cannot find symbol",),
+            )
+        with mock.patch.object(diagnose._rules_mod, "_regex_internals", return_value=None):
+            self.assertIsNone(diagnose._required_needles(r"error: cannot find symbol"))
 
 
 if __name__ == "__main__":

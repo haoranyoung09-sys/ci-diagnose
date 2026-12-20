@@ -3,19 +3,15 @@ name: ci-doctor
 description: >-
   Triage a failed CI run for GitHub Actions: classify the root cause
   (flake, env, test, deps, permissions, infra, or unknown), quote redacted
-  evidence, propose a minimal fix, and say how to verify it. Use when CI
+  evidence, propose one minimal fix, and say how to verify it. Use when CI
   failed, GitHub Actions is red, a workflow run failed, checks are failing,
-  the build is broken, checkout fails certificate verification, a registry
-  or MCR pull is blocked, an external dataset host flakes, or the user asks
-  to fix the build, diagnose a failing check, explain a red Actions job, or
-  triage a fixture log. Also use it when a later hook fails because
-  checkout failed, a registry pull is authentication-denied rather than
-  blocked, or only one job in a multi-job log failed. Also use it for a
-  service or Helm health-check timeout, a chronic external dataset host,
-  Bundler, Cargo.lock, or go.sum drift, DNS name resolution, or an
-  actions/cache restore failure. Do not use it to approve a merge, to
-  review Dependabot, or on a CI host other than GitHub Actions.
-license: MIT
+  the build is broken, or the user asks to fix the build, diagnose a failing
+  check, explain a red Actions job, or triage a fixture log — covering
+  compiler/test errors, lockfile or resolver drift, missing env/secrets,
+  registry/RBAC/token permissions, checkout TLS or health-check flakes,
+  and runner/OOM/cache/egress infra failures. Do not use it to approve a
+  merge, review Dependabot, or on CI hosts other than GitHub Actions.
+license: LicenseRef-MITNC-1.0
 compatibility: >-
   Offline diagnosis needs Python 3.9+ with the standard library only. A
   GitHub Actions run URL is fetched with gh run view --log-failed when gh

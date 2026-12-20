@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install CI Doctor (MIT). Review this file before you pipe it to a shell.
+# Install CI Doctor (MITNC-1.0). Review this file before you pipe it to a shell.
 # It does not read tokens. It refuses to replace an existing install
 # unless you pass --force.
 #

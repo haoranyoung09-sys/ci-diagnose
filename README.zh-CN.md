@@ -3,7 +3,7 @@
 [English](README.md)
 
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![License MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-orange)](LICENSE)
 
 这个工具实际要安装的运行时只有 Python 3.9 或更高。[`scripts/install.sh`](scripts/install.sh) 检查的就是这个下限。跑它不需要编译器，也不需要 Rust crate 或 Go module。
 
@@ -21,14 +21,14 @@ Action 的显示名是 `ci-fail-classify`。公开 GitHub 路径是 `haoranyoung
 
 这些徽章是分类器认得的日志来自哪些生态。它们不是本仓库要编译或钉版本的依赖。这里不声称任何编译器版本。
 
-[![Java](https://img.shields.io/badge/Java-log%20shapes-007396?logo=openjdk&logoColor=white)](docs/taxonomy.md)
-[![C#](https://img.shields.io/badge/C%23-log%20shapes-512BD4?logo=csharp&logoColor=white)](docs/taxonomy.md)
-[![TypeScript](https://img.shields.io/badge/TypeScript-log%20shapes-3178C6?logo=typescript&logoColor=white)](docs/taxonomy.md)
-[![Rust](https://img.shields.io/badge/Rust-log%20shapes-000000?logo=rust&logoColor=white)](docs/taxonomy.md)
-[![Go](https://img.shields.io/badge/Go-log%20shapes-00ADD8?logo=go&logoColor=white)](docs/taxonomy.md)
-[![C++](https://img.shields.io/badge/C%2B%2B-log%20shapes-00599C?logo=cplusplus&logoColor=white)](docs/taxonomy.md)
-[![Kotlin](https://img.shields.io/badge/Kotlin-log%20shapes-7F52FF?logo=kotlin&logoColor=white)](docs/taxonomy.md)
-[![Swift](https://img.shields.io/badge/Swift-log%20shapes-F05138?logo=swift&logoColor=white)](docs/taxonomy.md)
+[![Java](https://img.shields.io/badge/Java-log%20shapes-007396?logo=openjdk&logoColor=white)](docs/taxonomy.zh-CN.md)
+[![C#](https://img.shields.io/badge/C%23-log%20shapes-512BD4?logo=csharp&logoColor=white)](docs/taxonomy.zh-CN.md)
+[![TypeScript](https://img.shields.io/badge/TypeScript-log%20shapes-3178C6?logo=typescript&logoColor=white)](docs/taxonomy.zh-CN.md)
+[![Rust](https://img.shields.io/badge/Rust-log%20shapes-000000?logo=rust&logoColor=white)](docs/taxonomy.zh-CN.md)
+[![Go](https://img.shields.io/badge/Go-log%20shapes-00ADD8?logo=go&logoColor=white)](docs/taxonomy.zh-CN.md)
+[![C++](https://img.shields.io/badge/C%2B%2B-log%20shapes-00599C?logo=cplusplus&logoColor=white)](docs/taxonomy.zh-CN.md)
+[![Kotlin](https://img.shields.io/badge/Kotlin-log%20shapes-7F52FF?logo=kotlin&logoColor=white)](docs/taxonomy.zh-CN.md)
+[![Swift](https://img.shields.io/badge/Swift-log%20shapes-F05138?logo=swift&logoColor=white)](docs/taxonomy.zh-CN.md)
 
 Python 也会作为日志形态出现（`File "…", line N`、pytest 的 `FAILED`）。那和上面的 Python 3.9+ 运行时徽章不是一回事。
 
@@ -169,7 +169,6 @@ CI Doctor 给失败的 GitHub Actions 日志归类，引用打码后的证据，
 - Dependabot 或 Renovate 的版本更新。那个旁路 skill 还不在这个仓库里。
 - GitLab CI、CircleCI，或 GitHub Actions 以外的宿主。
 - 一条私有日志，不贴 secret 就讲不清楚。请改存一份打码后的文件。
-- 评论工作流。[`.github/workflows/triage-comment.yml`](.github/workflows/triage-comment.yml) 是关掉的（`if: false`）。
 
 ### Playbook 和真实的 Actions 失败
 
@@ -286,14 +285,12 @@ python3 scripts/diagnose.py --self-check
 
 `--fixtures-dir` 会分类 `fixtures/gha` 下的每条案例，打印报告（类别、置信度、证据行、下一步），并在分类与 `meta.json` 的 `label` 不一致时以非零状态退出。这就是冒烟测试的判定。`make test` 跑标准库边界测试（空日志、2MB 上限、打码、坏掉的 fixture、重叠信号、`gh` 失败路径）。`make eval` 对同一语料打分，打印准确率和混淆矩阵，不调用 `gh`。`make smoke` 会跑自检、边界测试、fixture 全量和 `make eval`。
 
-`.github/workflows/triage-comment.yml` 是只读失败评论的实验草稿。job 被关掉（`if: false`），工作流只有 `contents: read`，文件里没有 token。
-
 超过 2MB 的日志保留开头和结尾，中间不读入内存。报告标 `truncated`。证据里的 `L` 号是这段窗口里的位置。若保留的是文件末尾，报告还会给出原始日志行号。`src/App.java:10` 这种是源文件位置，不是日志行号。
 
 单条 fixture 的报告形如：
 
 ```text
-ci-doctor 0.1.0
+ci-doctor 0.21.0
 id: npm-test-assertion
 log: fixtures/gha/npm-test-assertion/log.txt
 category: test
@@ -364,7 +361,8 @@ python3 scripts/diagnose.py /tmp/ci-doctor-run.log
 action.yml            composite GitHub Action
 examples/workflows/   可复制的工作流
 skills/ci-doctor/     agent skill、playbook、gh 步骤
-scripts/diagnose.py   分类、打码，以及用 gh 拉取日志
+scripts/diagnose.py   CLI 入口与 scripts/ci_diagnose/ 门面
+scripts/ci_diagnose/  规则、打码、窗口截断、源码定位、分类器与 gh 拉取模块
 fixtures/gha/         合成的 GitHub Actions 失败
 docs/                 分类说明、宿主安装、Action 说明、每周进展
 ```
@@ -373,4 +371,4 @@ docs/                 分类说明、宿主安装、Action 说明、每周进展
 
 ## 许可证
 
-[MIT](LICENSE)。贡献请遵循 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+[MITNC-1.0（MIT + No Claude，`LicenseRef-MITNC-1.0`）](LICENSE)——在 MIT 授权基础上排除 Anthropic, PBC 及 Claude 相关系统使用。贡献请遵循 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。

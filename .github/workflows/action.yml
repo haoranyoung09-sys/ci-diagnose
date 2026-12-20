@@ -10,8 +10,12 @@ permissions:
 
 jobs:
   fixture:
-    name: action on a fixture
-    runs-on: ubuntu-latest
+    name: action on a fixture (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,6 +27,7 @@ jobs:
           fixture: npm-ci-lockfile-drift
 
       - name: Require a deps report
+        shell: bash
         run: |
           test "${{ steps.doctor.outputs.category }}" = "deps"
           test -n "${{ steps.doctor.outputs.confidence }}"
@@ -35,4 +40,5 @@ jobs:
           log-path: fixtures/gha/npm-test-assertion/log.txt
 
       - name: Require a test report
+        shell: bash
         run: test "${{ steps.file.outputs.category }}" = "test"

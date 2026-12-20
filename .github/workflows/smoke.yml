@@ -10,8 +10,24 @@ permissions:
 
 jobs:
   diagnose:
-    name: diagnose fixtures
-    runs-on: ubuntu-latest
+    name: smoke (${{ matrix.os }}, py${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.9"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.12"
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,7 +35,13 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
-      - name: Smoke
-        run: make smoke
+      - name: Self-check, unit tests, corpus, and eval
+        shell: bash
+        run: |
+          PYTHON="$(command -v python3 || command -v python)"
+          "$PYTHON" scripts/diagnose.py --self-check
+          "$PYTHON" -m unittest discover -s tests
+          "$PYTHON" scripts/diagnose.py --fixtures-dir fixtures/gha > /dev/null
+          "$PYTHON" scripts/eval_fixtures.py

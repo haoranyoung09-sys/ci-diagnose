@@ -4,7 +4,7 @@
 **Owner:** Young
 **Goal:** Long-cycle OSS product: an agent skill and a small toolset that triage CI failures, a fixture corpus that compounds, and room to grow a family brand.
 
-**Bootstrap status:** this tree has the installable skill, taxonomy v0, the synthetic GitHub Actions corpus, bilingual docs, and the smoke workflow. `scripts/diagnose.py` classifies a fixture or a saved log offline, and it can fetch a public failed run with `gh run view --log-failed` when `gh` is installed and logged in. Without `gh`, that path exits with a short message. `make eval` scores the corpus offline (251 synthetic GitHub Actions cases, including mobile signing and simulator logs). `scripts/install.sh` pins the current release tag. The Action stays `@v1`. This is diagnosis only, not a CI server. Redaction covers more token shapes before evidence is printed. Playbooks under `skills/ci-doctor/references/playbooks/` carry a recipe, a verification, and a stop for each category. `action.yml` is a composite GitHub Action: job summary, step outputs, and an opt-in pull request comment that defaults to off. Marketplace publish and the moving `v1` tag are manual. `.github/workflows/triage-comment.yml` is still an experimental sketch and is disabled. Extra CI hosts and the Dependabot sibling are later phases.
+**Bootstrap status:** this tree has the installable skill, taxonomy v0, the synthetic GitHub Actions corpus, bilingual docs, and the smoke workflow. `scripts/diagnose.py` (backed by `scripts/ci_diagnose/`) classifies a fixture or a saved log offline, and it can fetch a public failed run with `gh run view --log-failed` when `gh` is installed and logged in. Without `gh`, that path exits with a short message. `make eval` scores the corpus offline (251 synthetic GitHub Actions cases, including mobile signing and simulator logs). `scripts/install.sh` pins the current release tag. The Action stays `@v1`. This is diagnosis only, not a CI server. Redaction covers common token, JSON, and PEM shapes before evidence is printed. Playbooks under `skills/ci-doctor/references/playbooks/` carry a recipe, a verification, and a stop for each category. `action.yml` is a composite GitHub Action: job summary, step outputs, and an opt-in pull request comment that defaults to off. Marketplace publish and the moving `v1` tag are manual. Extra CI hosts and the Dependabot sibling are later phases.
 
 ## Positioning
 
@@ -30,7 +30,7 @@
 - CLI: offline `doctor diagnose <log>`, implemented as `python3 scripts/diagnose.py`.
 - Guardrails: stop after two failed fix attempts; never force-push; never print secrets.
 - Bilingual README (English + 中文).
-- MIT license, CONTRIBUTING, Code of Conduct.
+- MITNC-1.0 (`LicenseRef-MITNC-1.0`) license, CONTRIBUTING, Code of Conduct.
 
 ### Months 3–9
 
@@ -80,11 +80,20 @@ fixtures/
     <case-id>/
       meta.json
       log.txt
+action.yml
+pyproject.toml
 scripts/
   diagnose.py
+  action_entry.py
+  eval_fixtures.py
+  install.sh
+  ci_diagnose/
+tests/
+examples/workflows/
 .github/
   workflows/
     smoke.yml
+    action.yml
 ```
 
 ## Naming

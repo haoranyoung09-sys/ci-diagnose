@@ -10,7 +10,7 @@
 <text x="20" y="76" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">Advisory classification. Not a merge decision.</text>
 <text x="20" y="96" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14"></text>
 <text x="20" y="116" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">category     deps</text>
-<text x="20" y="136" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">confidence   0.87 (high)</text>
+<text x="20" y="136" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">confidence   0.88 (high)</text>
 <text x="20" y="156" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">advisory     classification only; not a merge decision</text>
 <text x="20" y="176" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14"></text>
 <text x="20" y="196" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">Evidence</text>

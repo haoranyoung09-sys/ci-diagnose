@@ -3,7 +3,7 @@
 [中文](README.zh-CN.md)
 
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![License MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-orange)](LICENSE)
 
 The only runtime this tool installs is Python 3.9 or newer. That floor is what [`scripts/install.sh`](scripts/install.sh) checks. No compiler, no Rust crate, and no Go module is required to run it.
 
@@ -169,7 +169,6 @@ Definitions and the fixture for each signal: [docs/taxonomy.md](docs/taxonomy.md
 - Dependabot or Renovate version bumps. That sibling is not in this repo.
 - GitLab CI, CircleCI, or any host other than GitHub Actions.
 - A private log that only makes sense if you paste a secret. Save a redacted file instead.
-- The comment workflow. [`.github/workflows/triage-comment.yml`](.github/workflows/triage-comment.yml) is disabled (`if: false`).
 
 ### Playbooks and real Actions failures
 
@@ -286,14 +285,12 @@ python3 scripts/diagnose.py --self-check
 
 `--fixtures-dir` classifies every case under `fixtures/gha`, prints a report (category, confidence, evidence lines, next steps), and exits non-zero if a label does not match `meta.json`. That is the smoke oracle. `make test` runs the stdlib edge-case tests (empty logs, the 2MB cap, redaction, bad fixtures, ambiguous signals, `gh` failure modes). `make eval` scores the same corpus and prints accuracy plus a confusion matrix. It does not call `gh`. `make smoke` runs the self-check, the edge tests, the fixture pass, and `make eval`.
 
-`.github/workflows/triage-comment.yml` is an experimental sketch of a read-only failure comment. The job is disabled (`if: false`), the workflow has `contents: read` only, and it stores no token.
-
 A log larger than 2MB keeps its start and its end. The middle is not loaded. The report says `truncated`. Evidence `L` numbers are positions in that window. When the kept tail is not the start of the file, the report also gives the original log line. A compiler path such as `src/App.java:10` is a source location, not either of those log positions.
 
 A single fixture looks like this:
 
 ```text
-ci-doctor 0.1.0
+ci-doctor 0.21.0
 id: npm-test-assertion
 log: fixtures/gha/npm-test-assertion/log.txt
 category: test
@@ -362,7 +359,8 @@ Definitions, signals, and the fixture that demonstrates each one: [docs/taxonomy
 action.yml            composite GitHub Action
 examples/workflows/   copy-paste workflows
 skills/ci-doctor/     agent skill, playbooks, gh recipe
-scripts/diagnose.py   classifier, redaction, and live gh fetch
+scripts/diagnose.py   CLI entrypoint and facade over scripts/ci_diagnose/
+scripts/ci_diagnose/  modular rules, redaction, windowing, locations, classifier, gh fetch
 fixtures/gha/         synthetic GitHub Actions failures
 docs/                 taxonomy, host notes, action notes, weekly progress
 ```
@@ -371,4 +369,4 @@ Later hosts, a workflow comment bot, and a Dependabot sibling are tracked in [RO
 
 ## License
 
-[MIT](LICENSE). Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+[MITNC-1.0 (MIT + No Claude, `LicenseRef-MITNC-1.0`)](LICENSE) — MIT-style permissions excluding Anthropic, PBC and Claude systems. Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

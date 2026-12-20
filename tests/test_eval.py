@@ -46,6 +46,25 @@ class EvalScriptTest(unittest.TestCase):
         self.assertEqual(summary["correct"], 5)
         self.assertAlmostEqual(float(summary["accuracy"]), 5 / 6)
 
+    def test_taxonomy_docs_and_license_stay_in_sync(self) -> None:
+        fixture_ids = {
+            path.name for path in (ROOT / "fixtures" / "gha").iterdir() if path.is_dir()
+        }
+        for rel in (
+            "fixtures/README.md",
+            "skills/ci-doctor/references/taxonomy.md",
+            "docs/taxonomy.md",
+            "docs/taxonomy.zh-CN.md",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            missing = sorted(fid for fid in fixture_ids if fid not in text)
+            self.assertEqual(missing, [], f"{rel} missing fixtures: {missing[:5]}")
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("MIT + No Claude License (MITNC-1.0)", license_text)
+        self.assertIn("LicenseRef-MITNC-1.0", license_text)
+        skill_text = (ROOT / "skills" / "ci-doctor" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("license: LicenseRef-MITNC-1.0", skill_text)
+
 
 if __name__ == "__main__":
     unittest.main()

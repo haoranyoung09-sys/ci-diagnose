@@ -33,10 +33,10 @@
 这个仓库自己不会把 Action 发到 Marketplace。
 
 - 把这个 commit 同步到公开镜像 `haoranyoung09-sys/ci-diagnose`。GitHub 改名先不做，`uses:` 和 clone 地址仍用这条路径。Action 显示名是 `ci-fail-classify`。
-- 给该 commit 打不可移动的标签 `v0.7.0`，并把移动标签 `v1` 指到同一 commit。`uses: haoranyoung09-sys/ci-diagnose@v1` 跟随 `v1`。
-- 为 `v0.7.0` 建一个 GitHub Release。Marketplace 的勾选在那个发布表单上。正文用 [release-notes-v0.7.0.md](release-notes-v0.7.0.md)。
+- 给该 commit 打不可移动的标签 `v0.21.0`，并把移动标签 `v1` 指到同一 commit。`uses: haoranyoung09-sys/ci-diagnose@v1` 跟随 `v1`。
+- 为 `v0.21.0` 建一个 GitHub Release。Marketplace 的勾选在那个发布表单上。正文用 [release-notes-v0.21.0.md](release-notes-v0.21.0.md)。
 - 示例工作流自己写了 `permissions`。仓库默认 token 若是只读，请保留这些块。拉日志要 `actions: read`。发评论要 `pull-requests: write`。
 
 示例在 [examples/workflows](../examples/workflows)。自测是 [`.github/workflows/action.yml`](../.github/workflows/action.yml)，用 `uses: ./` 跑一条 fixture 和一份保存的日志，不调用 GitHub API。
 
-`.github/workflows/triage-comment.yml` 仍然关闭（`if: false`）。要评论时用本 action 的 `comment: true`。
+要评论时请使用本 action 的 `comment: true`。当 `workflow_run` 没有关联 pull request（如 push 或 fork 触发）时，会跳过评论并保持 summary 与输出正常写入。

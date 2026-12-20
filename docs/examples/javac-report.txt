@@ -1,8 +1,8 @@
-ci-doctor 0.1.0
+ci-doctor 0.21.0
 id: javac-cannot-find-symbol-test
 log: fixtures/gha/javac-cannot-find-symbol-test/log.txt
 category: test
-confidence: 0.79 (medium)
+confidence: 0.81 (high)
 advisory: classification only; not a merge decision
 expected_label: test
 label_match: yes

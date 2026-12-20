@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +29,7 @@ def run(args: list[str], home: Path, cwd: Path | None = None, path: str | None =
     )
 
 
+@unittest.skipIf(sys.platform == "win32", "scripts/install.sh targets POSIX shells (bash/symlinks)")
 class InstallScriptTest(unittest.TestCase):
     def test_help(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

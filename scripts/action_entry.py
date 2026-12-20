@@ -23,8 +23,8 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 COMMENT_MARKER = "<!-- ci-doctor -->"
 HttpFn = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes, dict[str, str]]]
@@ -60,11 +60,12 @@ def scrub_redirect(old_url: str, new_url: str, headers: dict[str, str]) -> dict[
     return {key: value for key, value in headers.items() if key.lower() != "authorization"}
 
 
-def _header(headers: dict[str, str], name: str) -> str:
-    for key, value in headers.items():
-        if key.lower() == name.lower():
-            return value
-    return ""
+class _NoRedirectHandler(HTTPRedirectHandler):
+    """Disable automatic urllib redirects so urllib_request handles every hop."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        del req, fp, code, msg, headers, newurl
+        return None
 
 
 def urllib_request(
@@ -74,6 +75,7 @@ def urllib_request(
     body: bytes | None = None,
 ) -> tuple[int, bytes, dict[str, str]]:
     """HTTP with manual redirects. Authorization stays on the API host."""
+    opener = build_opener(_NoRedirectHandler())
     current = url
     current_headers = dict(headers)
     payload = body
@@ -81,7 +83,7 @@ def urllib_request(
     for _ in range(6):
         request = Request(current, data=payload, headers=current_headers, method=current_method)
         try:
-            with urlopen(request, timeout=60) as response:
+            with opener.open(request, timeout=60) as response:
                 raw = response.read()
                 got = {key: value for key, value in response.headers.items()}
                 return response.status, raw, got
@@ -92,7 +94,7 @@ def urllib_request(
                 location = got.get("Location") or got.get("location")
                 if not location:
                     raise ActionError(f"GitHub API redirect {exc.code} had no Location") from exc
-                nxt = location if location.startswith("http") else _join(current, location)
+                nxt = urljoin(current, location)
                 current_headers = scrub_redirect(current, nxt, current_headers)
                 current = nxt
                 if exc.code in {301, 302, 303} and current_method != "GET":
@@ -103,13 +105,6 @@ def urllib_request(
         except URLError as exc:
             raise ActionError(f"GitHub API request failed: {exc.reason}") from exc
     raise ActionError("GitHub API redirected too many times")
-
-
-def _join(base: str, location: str) -> str:
-    if location.startswith("/"):
-        parts = urlsplit(base)
-        return f"{parts.scheme}://{parts.netloc}{location}"
-    return location
 
 
 def _api_message(body: bytes) -> str:
@@ -131,29 +126,90 @@ def _failed_log_text(name: str, text: str) -> bool:
     return re.search(r"process completed with exit code (?!0\b)\d+", lowered) is not None
 
 
+_ROOT_JOB_LOG = re.compile(r"^\d+_(.+)\.txt$", re.IGNORECASE)
+_LINK_NEXT = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+
+
+def _read_zip_entry_capped(archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
+    """Read a zip member with head+tail capping so zip bombs cannot OOM."""
+    head_keep = min(cap // 4, 262_144)
+    tail_keep = max(cap - head_keep - 64, cap // 2)
+    head = bytearray()
+    tail = bytearray()
+    truncated = False
+    with archive.open(info, "r") as handle:
+        while len(head) < head_keep:
+            block = handle.read(min(65536, head_keep - len(head)))
+            if not block:
+                return bytes(head)
+            head.extend(block)
+        while True:
+            block = handle.read(65536)
+            if not block:
+                break
+            if not truncated and len(head) + len(tail) + len(block) <= cap:
+                tail.extend(block)
+            else:
+                truncated = True
+                tail.extend(block)
+                if len(tail) > tail_keep:
+                    del tail[: len(tail) - tail_keep]
+    if not truncated:
+        return bytes(head) + bytes(tail)
+    return bytes(head) + b"\n[ci-doctor omitted middle of log]\n" + bytes(tail)
+
+
 def text_from_log_download(raw: bytes, limit: int) -> str:
     """Turn a logs zip, or a plain body, into one classifier string.
 
     When the zip has both failed and successful job files, only the failed
-    files are kept. A green job must not outrank the job that failed.
+    files are kept. Combined root-level job files (``0_<job>.txt``) are
+    skipped when per-step files under ``<job>/`` are already present.
     """
+    cap = max(int(limit), 1024)
     if raw[:2] == b"PK":
-        files: list[tuple[str, str]] = []
+        entries: list[tuple[str, zipfile.ZipInfo]] = []
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             for info in archive.infolist():
                 if info.is_dir():
                     continue
-                chunk = archive.read(info).decode("utf-8", errors="replace")
-                files.append((info.filename, chunk))
+                entries.append((info.filename.replace("\\", "/"), info))
+            if not entries:
+                raise ActionError("the run log archive was empty")
+            job_dirs = {
+                name.split("/", 1)[0].lower()
+                for name, _info in entries
+                if "/" in name
+            }
+            filtered: list[tuple[str, zipfile.ZipInfo]] = []
+            for name, info in entries:
+                if "/" not in name:
+                    match = _ROOT_JOB_LOG.match(name)
+                    if match and match.group(1).lower() in job_dirs:
+                        continue
+                filtered.append((name, info))
+            selected_entries = filtered or entries
+            per_file_cap = max(cap, 65536)
+            total_budget = max(cap * 2, 262_144)
+            used = 0
+            files: list[tuple[str, str]] = []
+            for name, info in selected_entries:
+                if used >= total_budget:
+                    break
+                remaining = total_budget - used
+                raw_chunk = _read_zip_entry_capped(archive, info, min(per_file_cap, remaining))
+                used += len(raw_chunk)
+                files.append((name, raw_chunk.decode("utf-8", errors="replace")))
         if not files:
             raise ActionError("the run log archive was empty")
         failed = [(name, text) for name, text in files if _failed_log_text(name, text)]
         chosen = failed if failed and len(failed) < len(files) else files
         pieces = [f"# log file: {name}\n{text}" for name, text in chosen]
-        # classify() keeps the head and the tail when this exceeds the cap.
-        del limit
         return "\n".join(pieces)
-    del limit
+    if len(raw) > cap:
+        head_keep = min(cap // 4, 262_144)
+        tail_keep = max(cap - head_keep - 64, cap // 2)
+        raw = raw[:head_keep] + b"\n[ci-doctor omitted middle of log]\n" + raw[-tail_keep:]
     return raw.decode("utf-8", errors="replace")
 
 
@@ -339,6 +395,25 @@ def fetch_run_log_status(
         raise
 
 
+def _is_bot_comment(comment: dict[str, object]) -> bool:
+    user = comment.get("user")
+    if not isinstance(user, dict):
+        # Allow minimal comment fixtures without user metadata in unit tests.
+        return True
+    user_type = str(user.get("type") or "").lower()
+    login = str(user.get("login") or "").lower()
+    return user_type == "bot" or login.endswith("[bot]")
+
+
+def _next_link(headers: dict[str, str]) -> str | None:
+    for key, value in headers.items():
+        if key.lower() == "link":
+            match = _LINK_NEXT.search(value)
+            if match:
+                return match.group(1)
+    return None
+
+
 def upsert_comment(
     http: HttpFn,
     api: str,
@@ -353,22 +428,32 @@ def upsert_comment(
         raise ActionError("pull-request must be a number.")
     headers = _auth_headers(token)
     headers["Content-Type"] = "application/json"
-    list_url = f"{api}/repos/{repo}/issues/{number}/comments?per_page=100"
-    status, raw, _got = http("GET", list_url, headers, None)
-    if status == 403:
-        raise ActionError("the token cannot post a pull request comment. Grant pull-requests: write.")
-    if status >= 400:
-        raise ActionError(f"GitHub API {status}: {_api_message(raw) or 'could not list comments'}")
-    try:
-        comments = json.loads(raw.decode("utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ActionError("GitHub comment list was not JSON") from exc
     existing = None
-    if isinstance(comments, list):
-        for comment in comments:
-            if isinstance(comment, dict) and COMMENT_MARKER in str(comment.get("body") or ""):
-                existing = comment
-                break
+    next_url: str | None = f"{api}/repos/{repo}/issues/{number}/comments?per_page=100"
+    for _ in range(20):
+        if not next_url:
+            break
+        status, raw, got = http("GET", next_url, headers, None)
+        if status == 403:
+            raise ActionError("the token cannot post a pull request comment. Grant pull-requests: write.")
+        if status >= 400:
+            raise ActionError(f"GitHub API {status}: {_api_message(raw) or 'could not list comments'}")
+        try:
+            comments = json.loads(raw.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ActionError("GitHub comment list was not JSON") from exc
+        if isinstance(comments, list):
+            for comment in comments:
+                if (
+                    isinstance(comment, dict)
+                    and COMMENT_MARKER in str(comment.get("body") or "")
+                    and _is_bot_comment(comment)
+                ):
+                    existing = comment
+                    break
+        if existing is not None:
+            break
+        next_url = _next_link(got)
     payload = json.dumps({"body": body}).encode("utf-8")
     if existing and existing.get("id"):
         url = f"{api}/repos/{repo}/issues/comments/{existing['id']}"
@@ -479,12 +564,16 @@ def run(environ: dict[str, str] | None = None, http: HttpFn | None = None) -> in
     write_outputs(env.get("GITHUB_OUTPUT"), report)
     print(summary)
 
-    if comment and report.get("signals") == ["run log is not available yet"]:
-        print("comment skipped: no run log yet", file=sys.stderr)
-        return 0
     if comment:
         try:
             if not pull:
+                event_name = (env.get("GITHUB_EVENT_NAME") or "").strip().lower()
+                if event_name == "workflow_run":
+                    print(
+                        "comment skipped: workflow_run has no associated pull request",
+                        file=sys.stderr,
+                    )
+                    return 0
                 raise ActionError(
                     "comment: true needs a pull request. Set pull-request, or run on pull_request."
                 )
